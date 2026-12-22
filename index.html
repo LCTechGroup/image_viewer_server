@@ -1131,6 +1131,8 @@ body.tag-batch #fabShuffle svg,body.tag-batch #fabHomeLast svg{fill:none!importa
 #mdBody pre code{display:block;background:none;padding:0;border-radius:0;font-size:.86em;line-height:1.62;white-space:pre;color:var(--md-code-fg)}
 #mdBody a,#mdBody .md-link{color:var(--md-accent);text-decoration:none;border-bottom:1px dotted var(--md-accent);word-break:break-all}
 #mdBody .md-img{color:var(--md-dim);font-size:.92em}
+#mdBody img.md-img{display:block;max-width:100%;height:auto;margin:.8em auto;border-radius:6px;background:var(--md-code-bg)}
+#mdBody .md-img-wait{opacity:.7}
 #mdBody table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto;max-width:100%}
 #mdBody th,#mdBody td{border:1px solid var(--md-border);padding:7px 10px;font-size:.92em}
 #mdBody th{background:var(--md-th-bg);font-weight:600}
@@ -1909,7 +1911,7 @@ html.hist-open #welcome,html.hist-open #app{visibility:hidden}
         <li>扩展语法：脚注、定义列表、任务清单、上下标、<kbd>==高亮==</kbd>、<kbd>::: note</kbd> 容器块、<kbd>{#id .class}</kbd>、<kbd>:emoji:</kbd>、合并单元格表格、<kbd>*[缩写]</kbd>。</li>
         <li>解析方式：外置 = <kbd>md/</kbd> 目录的全量库（App 默认），内置 = 页面里的 marked（网页默认），可在阅读器设置里改；外置模式下公式用 Temml 全量转换，内置模式用自研子集，缺库自动退回内置。</li>
         <li>支持 LaTeX 数学公式：行内 <kbd>$…$</kbd>、独立成行 <kbd>$$…$$</kbd>；覆盖上下标、分数、根号、字体（<kbd>\mathbb</kbd> / <kbd>\mathcal</kbd>）、常用符号、求和 / 积分、矩阵与方程组、多行对齐等写法，渲染成系统原生公式（不需要额外字体）。不认识的命令会原样显示成文字。</li>
-        <li>链接只显示文字，点击不跳转；图片先显示替代文字。</li>
+        <li>链接只显示文字，点击不跳转；支持内嵌图片（base64 与同目录相对路径），找不到或不支持的图片显示替代文字。</li>
       </ul>
     </div>
 
@@ -3147,6 +3149,17 @@ function lastDirRemove(root){
   localStorage.removeItem('ld:'+root._uri)
   localStorage.removeItem('ld:'+root.name)
 }
+// App 主页退出 App 时调用：只清当前任务的 lastDir（目录记忆），不动视图来源 / 阅读器位置。
+// saveAppTasks 同步落盘 SharedPreferences，Java 侧拿到 appBack() 的返回值时已写完。
+// 退出后 Android 触发 visibilitychange:hidden，但主页时 favView/directView 均为 false，
+// 不会重写快照（见 L9255），所以不会把刚清掉的 lastDir 写回来。
+function clearCurrentTaskLastDir(){
+  if(!appFeatureSupported())return
+  var t=appTasks&&appTasks.find(function(x){return x.id===appTaskId})
+  if(!t)return
+  t.lastDir=''
+  try{saveAppTasks()}catch(e){}
+}
 // ===== 网页端：无后缀 mht 探测与识别结果缓存 =====
 // 识别结果按路径存在 localStorage，下次扫描/重建树直接复用，避免重复读文件
 function webMhtHits(){
@@ -3401,7 +3414,7 @@ var AB = window.AndroidBridge || null
 var PDF_LIB_OK=false,PDF_LIB_DONE=false,PDF_LIB_P=null
 function pdfOk(){return !!AB||PDF_LIB_OK}
 // 构建标识：每次出包更新，显示在主页 ☰ 菜单底部（确认手机上跑的到底是哪个包）
-var APP_BUILD = '2026-12-03 16:41'
+var APP_BUILD = '2026-12-22 21:44'
 // ===== App 数据落盘 =====
 // 网页端照旧只用 localStorage；App 端每次保存再镜像一份 JSON 到 files/appdata/<key>.json
 // （App 私有数据目录，不属于 cache，清缓存不会掉）。冷启动时若 localStorage 缺失则用这些文件恢复。
@@ -7196,7 +7209,10 @@ function applyWall(){
   setWallLayer($('ovlBg'),ovKey)
   var histOn=!!($('hist')&&$('hist').classList.contains('on'))
   setWallLayer($('histWall'),histOn?ovKey:'')
-  if(key||sKey||(document.documentElement.classList.contains('ovl')&&ovKey)){document.documentElement.classList.add('wall-on')}
+  // 历史页（#hist）有自己的壁纸层 #histWall（上面已铺 ovKey），但 wallScopeNow() 在历史页返回 null
+  // 导致 key 为空；若不把 histOn 计入，wall-on 会被摘掉，毛玻璃（L69-71）和卡片半透明底色（L73）
+  // 全部失效。这里与 ovl 分支同构，用 ovKey 守卫：只有真配了壁纸才开 wall-on。
+  if(key||sKey||(document.documentElement.classList.contains('ovl')&&ovKey)||(histOn&&ovKey)){document.documentElement.classList.add('wall-on')}
   else{document.documentElement.classList.remove('wall-on')}
   try{
     var _wu=wallUrlCache[lastWallKey]
@@ -8991,7 +9007,9 @@ window.appBack=function(){
   // #welcome 仍然可见、#app 仍然隐藏，若在这里直接返回 false，App 会被直接关掉。
   // 还要排除主页的「直达」标签页（recTab==='fav'）：它也是 welcome 可见 + app 隐藏，
   // 但从直达分组退回这里后，返回键应该先切回「记录」标签页（见函数末尾的分支）。
-  if(!$('welcome').classList.contains('hidden')&&$('app').classList.contains('hidden')&&!anyModalOpen()&&recTab!=='fav')return false
+  // 主页退出 App：先清掉当前任务的「上次浏览」目录记忆，下次打开回到根目录，
+  // 而不是恢复到退出前正在看的子目录。只清 lastDir，视图来源 / 阅读器位置不动。
+  if(!$('welcome').classList.contains('hidden')&&$('app').classList.contains('hidden')&&!anyModalOpen()&&recTab!=='fav'){clearCurrentTaskLastDir();return false}
   if($('tagPromptMask').classList.contains('on')){closeTagPrompt();return}
   if($('tagActMask').classList.contains('on')){closeTagAct();return}
   if($('pageTocMask').classList.contains('on')){closePageToc();return}
@@ -13899,7 +13917,7 @@ function closeNovel(push){
 }
 
 // ============ Markdown 阅读器（marked 内联解析；纵向连续滚动，不做分页） ============
-var mdOn=false,mdItem=null,mdUI=true,mdHideTimer=0,mdSaveTimer=0,mdSession=0,mdToc=[]
+var mdOn=false,mdItem=null,mdUI=true,mdHideTimer=0,mdSaveTimer=0,mdSession=0,mdToc=[],mdImgToken=0,mdImgPending={},mdRootUri='',mdDirPath='',mdImgUrls=[]
 var mdBox=$('md'),mdScrollEl=$('mdScroll'),mdBodyEl=$('mdBody')
 function mdLoadSet(){
   var s={}
@@ -14566,7 +14584,9 @@ function mdFullParser(){
     m.renderer.rules.link_open=function(){return '<span class="md-link">'}
     m.renderer.rules.link_close=function(){return '</span>'}
     m.renderer.rules.image=function(tokens,idx){
-      return '<span class="md-img">[图片] '+escapeHtml(tokens[idx].content||'')+'</span>'
+      var t=tokens[idx],href=''
+      if(t&&t.attrs){for(var i=0;i<t.attrs.length;i++){if(t.attrs[i]&&t.attrs[i][0]==='src'){href=t.attrs[i][1];break}}}
+      return mdImgPlaceholder(href,(t&&t.content)||'')
     }
     // 任务清单插件插的是 <input>，html:false 会把它转义掉，这里只放行这一种
     m.renderer.rules.html_inline=function(tokens,idx){
@@ -14583,14 +14603,100 @@ function mdFullParser(){
 function mdFrontMatter(text){
   return String(text==null?'':text).replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/,'')
 }
+// ---- MD 内嵌图片：base64 直出，本地相对路径经 Java 桥解析为虚拟 URL ----
+// 仅放行 data:image/* 与本地路径；拒绝 javascript: / 远程 http(s) / file: / 非图片 data:
+// （延续安全策略：页面暴露了 AndroidBridge，md 不加载任意远程内容，链接也只保留文字）
+function mdImgClassify(href){
+  var h=String(href==null?'':href).trim()
+  if(!h)return{type:'empty'}
+  if(/^data:image\//i.test(h))return{type:'data',src:h}
+  if(/^data:/i.test(h))return{type:'blocked'}
+  if(/^(https?:|file:|blob:|javascript:|about:)/i.test(h))return{type:'blocked'}
+  return{type:'local',href:h}
+}
+function mdImgPlaceholder(href,alt){
+  alt=alt||''
+  var c=mdImgClassify(href)
+  if(c.type==='data')return '<img class="md-img" src="'+escapeHtml(c.src)+'" alt="'+escapeHtml(alt)+'">'
+  if(c.type==='blocked'||c.type==='empty')return '<span class="md-img">[图片] '+escapeHtml(alt)+'</span>'
+  var token=++mdImgToken
+  return '<span class="md-img md-img-wait" data-mdimg-token="'+token+'" data-mdimg-href="'+escapeHtml(c.href)+'">'+escapeHtml(alt)+'</span>'
+}
+// 把 md 目录逻辑路径与图片相对路径拼成相对授权根的逻辑路径；'..' 越出根返回 null
+function mdNormPath(base,href){
+  var isAbs=href.charAt(0)==='/'
+  var segs=(isAbs?href:(base?base+'/'+href:href)).split('/')
+  var out=[]
+  for(var i=0;i<segs.length;i++){
+    var s=segs[i]
+    if(s===''||s==='.')continue
+    if(s==='..'){if(out.length===0)return null;out.pop();continue}
+    // markdown-it/marked 会把中文、空格、% 等 percent-encode，这里还原成原始文件名，才能和 SAF displayName 匹配
+    try{s=decodeURIComponent(s)}catch(e){}
+    out.push(s)
+  }
+  return out.length?out.join('/'):null
+}
+function mdImgFallback(el,alt){
+  if(!el||!el.parentNode)return
+  var s=document.createElement('span');s.className='md-img';s.textContent='[图片] '+(alt||'')
+  el.parentNode.replaceChild(s,el)
+}
+function mdResolveImages(root){
+  if(!root)return
+  var nodes=root.querySelectorAll('[data-mdimg-token]')
+  for(var i=0;i<nodes.length;i++){
+    var el=nodes[i],token=el.getAttribute('data-mdimg-token'),href=el.getAttribute('data-mdimg-href')
+    var alt=el.textContent||''
+    el.removeAttribute('data-mdimg-token');el.removeAttribute('data-mdimg-href');el.classList.remove('md-img-wait')
+    mdResolveOne(el,token,href,alt)
+  }
+}
+function mdResolveOne(el,token,href,alt){
+  var sess=mdSession
+  var full=mdNormPath(mdDirPath,href)
+  if(!full){mdImgFallback(el,alt);return}
+  if(AB){
+    mdImgPending[token]={el:el,sess:sess,alt:alt}
+    AB.requestMdImage(String(token),mdRootUri||'',full)
+    return
+  }
+  // 网页端：默认授权的是整个目录（FSA dirHandle），同目录/子目录图片可直接读；
+  // 只有「单 file 回退」（旧 iOS 不支持 webkitdirectory）时没有目录句柄，才降级为替代文字。
+  var dh=(ROOT&&ROOT._dh)||window.dirHandle
+  if(!dh){mdImgFallback(el,alt);return}
+  resolveItemHandle({path:'/'+full}).then(function(fh){
+    if(sess!==mdSession)throw 0
+    return fh.getFile()
+  }).then(function(file){
+    if(sess!==mdSession)return
+    var url=URL.createObjectURL(file)
+    mdImgUrls.push(url)
+    var img=document.createElement('img');img.className='md-img';img.alt=alt||'';img.src=url
+    img.onerror=function(){mdImgFallback(el,alt)}
+    if(el&&el.parentNode)el.parentNode.replaceChild(img,el)
+  }).catch(function(){
+    if(sess===mdSession)mdImgFallback(el,alt)
+  })
+}
+window.__onMdImage=function(token,vurl){
+  var p=mdImgPending[token]
+  if(!p)return
+  delete mdImgPending[token]
+  if(p.sess!==mdSession)return
+  if(!vurl){mdImgFallback(p.el,p.alt);return}
+  var img=document.createElement('img');img.className='md-img';img.alt=p.alt||'';img.src=vurl
+  img.onerror=function(){mdImgFallback(p.el,p.alt)}
+  if(p.el&&p.el.parentNode)p.el.parentNode.replaceChild(img,p.el)
+}
 function mdRenderMarked(src){
   var r=new marked.Renderer()
   // 原始 HTML 一律转义：页面里暴露了 AndroidBridge，不能让 md 注入任意标签
   r.html=function(t){return escapeHtml(String(t==null?'':t))}
   // 外链静默失效：只保留文字，不生成 a 标签
   r.link=function(href,title,txt){return '<span class="md-link">'+txt+'</span>'}
-  // 第一期不做相对路径图片，只显示替代文字
-  r.image=function(href,title,txt){return '<span class="md-img">[图片] '+escapeHtml(txt||'')+'</span>'}
+  // 图片：base64 直出，本地相对路径渲染后异步解析（见 mdResolveImages）；危险 / 远程 scheme 降级为替代文字
+  r.image=function(href,title,txt){return mdImgPlaceholder(href,txt)}
   return marked.parse(src,{gfm:true,breaks:false,renderer:r})
 }
 // GitHub 风格提示块 > [!NOTE] …：两个解析器都走这一步 DOM 改写
@@ -14655,6 +14761,7 @@ function mdRender(text){
     var out=mdHighlight(code.textContent,m[1])
     if(out!=null)code.innerHTML=out
   })
+  mdResolveImages(mdBodyEl)
 }
 function mdBuildToc(){
   var box=$('mdTocList');box.textContent=''
@@ -14724,7 +14831,7 @@ function mdSyncProg(){
 // ---- 打开 / 关闭 ----
 function openMd(item){
   histRecord('md',item)
-  mdItem=item;mdOn=true;setTaskResume({kind:'md',path:taskParentPath(item.path),name:item.name});syncTaskBallDim()
+  mdItem=item;mdOn=true;mdRootUri=(item&&item.rootUri)||(ROOT&&ROOT._uri)||'';mdDirPath=taskParentPath(item.path)||'';mdImgPending={};for(var _mi=0;_mi<mdImgUrls.length;_mi++){try{URL.revokeObjectURL(mdImgUrls[_mi])}catch(e){}}mdImgUrls=[];setTaskResume({kind:'md',path:taskParentPath(item.path),name:item.name});syncTaskBallDim()
   var session=++mdSession
   var ov=(loadReaderOverrides().md)||{}
   mdSet=mdLoadSet()
@@ -14775,7 +14882,9 @@ function closeMd(push){
   mdOn=false;++mdSession
   clearTimeout(mdHideTimer);clearTimeout(mdSaveTimer)
   mdBox.classList.remove('on');$('mdTocMask').classList.remove('on')
-  mdBodyEl.innerHTML='';mdToc=[]
+  mdBodyEl.innerHTML='';mdToc=[];mdImgPending={}
+  for(var i=0;i<mdImgUrls.length;i++){try{URL.revokeObjectURL(mdImgUrls[i])}catch(e){}}
+  mdImgUrls=[]
   mdScrollEl.scrollTop=0
   mdShowPct(0)
   wakeRelease()
